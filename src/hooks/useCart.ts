@@ -58,6 +58,29 @@ export function splitCartLine(lines: CartLine[], key: string, newKey: string): C
   return next;
 }
 
+/** Apply a modifier change to one unit, keeping the other units untouched. */
+export function updateOneCartUnit(lines: CartLine[], key: string, newKey: string, changes: Partial<Pick<CartLine, 'toppings' | 'addOns'>>): CartLine[] {
+  const index = lines.findIndex((line) => line.key === key);
+  const line = lines[index];
+  if (!line) return lines;
+  if (line.quantity <= 1) return lines.map((item) => item.key === key ? { ...item, ...changes } : item);
+  if (lines.some((item) => item.key === newKey)) return lines;
+  const next = [...lines];
+  next.splice(index, 1, { ...line, quantity: 1, ...changes }, { ...line, key: newKey, quantity: line.quantity - 1 });
+  return next;
+}
+
+/** An added unit starts without the selected unit's customizations. */
+export function incrementCartLine(lines: CartLine[], key: string, newKey: string): CartLine[] {
+  const line = lines.find((item) => item.key === key);
+  if (!line) return lines;
+  if (line.toppings.length || line.addOns.length) {
+    if (lines.some((item) => item.key === newKey)) return lines;
+    return [...lines, { ...line, key: newKey, quantity: 1, toppings: [], addOns: [] }];
+  }
+  return lines.map((item) => item.key === key ? { ...item, quantity: Math.min(MAX_LINE_QUANTITY, item.quantity + 1) } : item);
+}
+
 export function useCart(): UseCartResult {
   const [lines, setLines] = useState<CartLine[]>([]);
   const [discount, setDiscount] = useState<Paisa>(0);
@@ -148,32 +171,23 @@ export function useCart(): UseCartResult {
 
   const setQuantity = useCallback((key: string, quantity: number) => {
     const next = Math.floor(quantity);
-
-    setLines((prev) =>
-      next <= 0
-        ? prev.filter((line) => line.key !== key)
-        : prev.map((line) =>
-            line.key === key
-              ? { ...line, quantity: Math.min(MAX_LINE_QUANTITY, next) }
-              : line,
-          ),
-    );
+    const newKey = `${key}::${createId()}`;
+    setLines((prev) => {
+      const line = prev.find((item) => item.key === key);
+      if (!line) return prev;
+      if (next <= 0) return prev.filter((item) => item.key !== key);
+      if (next > line.quantity && (line.toppings.length || line.addOns.length)) {
+        const added = Math.min(MAX_LINE_QUANTITY, next) - line.quantity;
+        return added > 0 ? [...prev, { ...line, key: newKey, quantity: added, toppings: [], addOns: [] }] : prev;
+      }
+      return prev.map((item) => item.key === key ? { ...item, quantity: Math.min(MAX_LINE_QUANTITY, next) } : item);
+    });
   }, []);
 
-  const incrementLine = useCallback(
-    (key: string) =>
-      setLines((prev) =>
-        prev.map((line) =>
-          line.key === key
-            ? {
-                ...line,
-                quantity: Math.min(MAX_LINE_QUANTITY, line.quantity + 1),
-              }
-            : line,
-        ),
-      ),
-    [],
-  );
+  const incrementLine = useCallback((key: string) => {
+    const newKey = `${key}::${createId()}`;
+    setLines((prev) => incrementCartLine(prev, key, newKey));
+  }, []);
 
   const decrementLine = useCallback(
     (key: string) =>
@@ -199,11 +213,13 @@ export function useCart(): UseCartResult {
   }, []);
 
   const updateLineToppings = useCallback((key: string, toppings: SelectedTopping[]) => {
-    setLines((prev) => prev.map((l) => (l.key === key ? { ...l, toppings } : l)));
+    const newKey = `${key}::${createId()}`;
+    setLines((prev) => updateOneCartUnit(prev, key, newKey, { toppings }));
   }, []);
 
   const updateLineAddOns = useCallback((key: string, addOns: SelectedAddOn[]) => {
-    setLines((prev) => prev.map((l) => (l.key === key ? { ...l, addOns } : l)));
+    const newKey = `${key}::${createId()}`;
+    setLines((prev) => updateOneCartUnit(prev, key, newKey, { addOns }));
   }, []);
 
   const clear = useCallback(() => setLines([]), []);

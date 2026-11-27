@@ -230,14 +230,14 @@ export function CartPanel({
                     {line.quantity > 1 ? <button type="button" className={styles.splitButton} disabled={completing}
                       aria-label={`Split one ${instanceLabel}`} onClick={() => onSplit(line.key)}>Split one item</button> : null}
                   </div>
-                  {line.quantity > 1 ? <p className={styles.lineHint}>Options apply to all {line.quantity} units. Split one to customise a single item.</p> : null}
+                  {line.quantity > 1 ? <p className={styles.lineHint}>Selecting an option will customise one unit; the others remain unchanged.</p> : null}
                   {isExpanded ? <div className={styles.modifierPicker} id={`modifier-picker-${lineIndex}`}>
                     {(() => {
                       const catalog = picker === 'toppings' ? availableToppings : availableAddOns;
                       const choices = catalog.filter((record) => applicable(record, line));
                       const selected = picker === 'toppings' ? line.toppings : line.addOns;
                       return <>
-                        <p className={styles.lineHint}>Changes apply only to this order line.{line.kind === 'deal' ? ' Product-specific options belong to individual products.' : ''}</p>
+                        <p className={styles.lineHint}>Changes apply to one unit.{line.kind === 'deal' ? ' Product-specific options belong to individual products.' : ''}</p>
                         {choices.length === 0 ? <span className={styles.lineHint}>No applicable {picker === 'toppings' ? 'toppings' : 'add-ons'} configured. Manage these in Settings.</span> : choices.map((record) => {
                           const checked = selected.some((entry) => entry.modifierId === record.id || (!entry.modifierId && entry.name === record.name));
                           return <label key={record.id} className={styles.modifierChoice}>

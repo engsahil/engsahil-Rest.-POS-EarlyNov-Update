@@ -27,7 +27,7 @@ const { receiptEditService } = load('services/receiptEditService.ts');
 const { toppingService } = load('services/toppingService.ts'); const { addOnService } = load('services/addOnService.ts');
 const { notificationService } = load('services/notificationService.ts');
 const { paginate, compareOrderSequence } = load('utils/pagination.ts'); const { buildCsv } = load('utils/csv.ts');
-const { splitCartLine } = load('hooks/useCart.ts');
+const { splitCartLine, updateOneCartUnit, incrementCartLine } = load('hooks/useCart.ts');
 
 // Open a genuine v8 database first, then upgrade through the real v9 migration.
 const old = await new Promise((done, fail) => {
@@ -52,6 +52,20 @@ const cheese = await toppingService.create({ name: 'Cheese', price: 10000, costP
 await assert.rejects(toppingService.create({ name: ' cheese ', price: 1, isActive: true }), /already exists/i);
 await assert.rejects(addOnService.create({ name: 'Sauce', price: 1, isActive: true }).then(() => addOnService.create({ name: 'SAUCE', price: 1, isActive: true })), /already exists/i);
 const line = (key, quantity = 1, toppings = []) => ({ key, kind: 'item', menuItemId: menu.item.id, itemPriceId: menu.priceRows?.[0]?.id ?? null, dealId: null, name: 'Burger', sizeLabel: 'Small', unitPrice: 100000, quantity, toppings, addOns: [], discountPercent: 10 });
+// Grouped units automatically separate on the first modifier change.
+const cheeseOption = { modifierId: cheese.id, name: cheese.name, price: cheese.price };
+let units = updateOneCartUnit([line('group', 3)], 'group', 'rest', { addOns: [cheeseOption] });
+assert.deepEqual(units.map(x => [x.quantity, x.addOns.length]), [[1, 1], [2, 0]]);
+assert.equal(calculateTotals(units, 0, false, 0).subtotal - calculateTotals([line('plain', 3)], 0, false, 0).subtotal, 10000);
+units = updateOneCartUnit(units, 'rest', 'third', { toppings: [{ name: 'Sauce', price: 5000 }] });
+units = updateOneCartUnit(units, 'third', 'unused', { addOns: [{ name: 'Pickle', price: 2000 }] });
+assert.deepEqual(units.map(x => [x.quantity, x.addOns.map(a => a.name), x.toppings.map(t => t.name)]), [[1, ['Cheese'], []], [1, [], ['Sauce']], [1, ['Pickle'], []]]);
+const remaining = units.filter(x => x.key !== 'rest');
+assert.deepEqual(remaining.map(x => x.addOns[0].name), ['Cheese', 'Pickle']);
+const increased = incrementCartLine(units, 'group', 'new-unit');
+assert.deepEqual(increased.at(-1).addOns, []);
+assert.equal(increased[0].addOns[0].name, 'Cheese');
+assert.equal(line('variant').sizeLabel, increased[3].sizeLabel);
 // 1100 gross, 110 item discount, 90 order discount => 900 taxable; exclusive tax 90.
 const exclusive = calculateTotals([line('a', 1, [{ modifierId: cheese.id, name: cheese.name, price: cheese.price }])], 10, false, 9000);
 assert.deepEqual([exclusive.subtotal, exclusive.discountTotal, exclusive.taxTotal, exclusive.grandTotal], [110000, 20000, 9000, 99000]);
@@ -66,6 +80,7 @@ assert.equal(completed.order.taxPercent, 10); assert.equal(completed.order.taxIn
 assert.equal(completed.items.filter(item => item.toppings?.length).length, 1);
 assert.equal(completed.items.find(item => item.toppings?.length).unitCost, 23000);
 const edited = await receiptEditService.adjustLine({ orderId: completed.order.id, itemId: completed.items.find(item => item.toppings?.length).id, quantity: 2, reason: 'Synthetic quantity correction', editor: 'test' });
+assert.equal(edited.item.toppingTotal, 20000);
 assert.equal(edited.item.unitCost, 23000, 'unit cost stays per portion; quantity multiplies it once');
 assert.equal(edited.order.taxTotal, Math.round((edited.order.subtotal - edited.order.discountTotal) * .1));
 const today = salesService.dateKey(new Date()); const range = { from: today, to: today };
@@ -124,3 +139,22 @@ assert.equal(buildCsv([['=1+1', ' +cmd', '@x', '-2+1', -5, 7]]), "'=1+1,' +cmd,'
 await expenseService.remove(rent.id); assert.equal((await expenseService.list()).length, 0);
 await assert.rejects(expenseService.update(rent.id, { title: 'Revive', category: 'Rent', amount: 1, expenseDate: today, paymentMethod: 'cash' }), /no longer exists/i);
 console.log('v6.1.0 checks passed: v8→v9 data preservation, discounted inclusive/exclusive tax, underpayment refusal, independent split modifiers and per-portion costs, audited edits, expense CRUD/date/search, exact profit and purchase separation, concurrent/atomic stock receipts, stale-deal refusal and saved savings, once-only full refunds, notification preferences, stable pagination and CSV formula safety.');
+// Actual add-on checkout, persisted order, receipt models and independent correction.
+const extra = await addOnService.create({ name: 'Extra cheese', price: 10000, isActive: true, menuItemIds: [menu.item.id] });
+const sauce = await addOnService.create({ name: 'Extra sauce', price: 5000, isActive: true, menuItemIds: [menu.item.id] });
+let cart = updateOneCartUnit([{ ...line('burger', 3), discountPercent: 0 }], 'burger', 'other-burgers', { addOns: [{ modifierId: extra.id, name: extra.name, price: extra.price }] });
+cart = updateOneCartUnit(cart, 'other-burgers', 'last-burger', { addOns: [{ modifierId: sauce.id, name: sauce.name, price: sauce.price }] });
+const saleWithOptions = await orderService.complete({ lines: cart, paymentMethod: 'cash', amountPaid: 500000 });
+assert.equal(saleWithOptions.order.subtotal, 315000);
+assert.deepEqual(saleWithOptions.items.map(i => i.addOns?.[0]?.name ?? ''), ['Extra cheese', 'Extra sauce', '']);
+const customerReceipt = await receiptService.buildById(saleWithOptions.order.id);
+const kitchenReceipt = await receiptService.buildKitchenById(saleWithOptions.order.id);
+for (const receipt of [customerReceipt, kitchenReceipt]) {
+  assert.deepEqual(receipt.lines.map(i => i.addOns[0]?.name ?? '').sort(), ['', 'Extra cheese', 'Extra sauce']);
+  assert.deepEqual(receipt.lines.map(i => i.quantity), [1, 1, 1]);
+}
+assert.equal(customerReceipt.lines.find(i => i.addOns[0]?.name === 'Extra cheese').lineTotal, 110000);
+await receiptEditService.adjustLine({ orderId: saleWithOptions.order.id, itemId: saleWithOptions.items[1].id, quantity: 0, reason: 'Remove one burger', editor: 'test' });
+const afterEdit = await receiptService.buildById(saleWithOptions.order.id);
+assert.deepEqual(afterEdit.lines.map(i => i.addOns[0]?.name ?? '').sort(), ['', 'Extra cheese']);
+console.log('v7.1.0 independent add-on checkout, receipt models and correction checks passed.');

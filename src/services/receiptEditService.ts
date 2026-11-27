@@ -60,11 +60,11 @@ export class ReceiptEditError extends Error {}
 function perUnitGross(item: OrderItemRecord): Paisa {
   const toppings =
     typeof item.toppingTotal === 'number'
-      ? item.toppingTotal
+      ? item.toppingTotal / Math.max(1, item.quantity)
       : (item.toppings ?? []).reduce((sum, entry) => sum + entry.price, 0);
   const addOns =
     typeof item.addOnTotal === 'number'
-      ? item.addOnTotal
+      ? item.addOnTotal / Math.max(1, item.quantity)
       : (item.addOns ?? []).reduce((sum, entry) => sum + entry.price, 0);
   return Math.max(0, item.unitPrice) + Math.max(0, toppings) + Math.max(0, addOns);
 }
@@ -207,6 +207,8 @@ export const receiptEditService = {
       quantity: input.quantity,
       discount: recalculated.discount,
       lineTotal: recalculated.lineTotal,
+      toppingTotal: target.toppingTotal === undefined ? undefined : Math.round(target.toppingTotal * input.quantity / Math.max(1, target.quantity)),
+      addOnTotal: target.addOnTotal === undefined ? undefined : Math.round(target.addOnTotal * input.quantity / Math.max(1, target.quantity)),
       deletedAt: input.quantity === 0 ? nowISO() : null,
       updatedAt: nowISO(),
       rev: (target.rev ?? 1) + 1,

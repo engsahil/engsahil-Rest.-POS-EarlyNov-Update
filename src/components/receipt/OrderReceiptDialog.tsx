@@ -217,6 +217,7 @@ export function OrderReceiptDialog({
                   <span className={styles.editName}>
                     {item.name}
                     {item.sizeLabel ? ` (${item.sizeLabel})` : ''}
+                    {[...(item.toppings ?? []), ...(item.addOns ?? [])].length > 0 ? ` — ${[...(item.toppings ?? []), ...(item.addOns ?? [])].map((entry) => entry.name).join(', ')}` : ''}
                     {item.dealId ? (
                       <span className={styles.lockedTag}>Deal · locked</span>
                     ) : null}
